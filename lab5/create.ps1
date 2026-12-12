@@ -208,3 +208,33 @@ New-AzPrivateDnsVirtualNetworkLink `
     -Name "MyVNetLink" `
     -VirtualNetworkId $vnet.Id `
     -EnableRegistration
+
+Install-Module -Name Az.DnsResolver -Force -AllowClobber
+
+$delegation = New-AzDelegation -Name "Microsoft.Network.dnsResolvers" -ServiceName "Microsoft.Network/dnsResolvers"
+
+$inboundSubnet = New-AzVirtualNetworkSubnetConfig -Name "snet-inbound" -AddressPrefix "10.0.0.0/28" -Delegation $delegation
+$outboundSubnet = New-AzVirtualNetworkSubnetConfig -Name "snet-outbound" -AddressPrefix "10.0.1.0/28" -Delegation $delegation
+
+# Create the VNet
+$vnet = New-AzVirtualNetwork -Name $vnetName -ResourceGroupName az700-rg -Location uksouth `
+    -AddressPrefix "10.0.0.0/16" -Subnet $inboundSubnet, $outboundSubnet
+
+# Create the DNS Private Resolver
+$resolver = New-AzDnsResolver -Name $resolverName -ResourceGroupName az700-rg -Location uksouth -VirtualNetworkId $vnet.Id
+
+$inIpConfig = New-AzDnsResolverIPConfigurationObject -PrivateIPAllocationMethod Dynamic -SubnetId $vnet.Subnets[0].Id
+$inendpoint = New-AzDnsResolverInboundEndpoint -DnsResolverName dns_resolver -Name "in-endpoint" `
+    -ResourceGroupName az700-rg -Location uksouth -IpConfiguration $inIpConfig
+
+$outEndpoint = New-AzDnsResolverOutboundEndpoint -DnsResolverName dns_resolver -Name "out-endpoint" `
+    -ResourceGroupName az700-rg -Location uksouth -SubnetId $vnet.Subnets[1].Id
+
+
+# Create the forwarding ruleset bound to the outbound endpoint
+$ruleset = New-AzDnsForwardingRuleset -Name "ruleset-onprem" -ResourceGroupName az700-rg `
+    -Location uksouth -DnsResolverOutboundEndpoint @(@{id = $outEndpoint.Id})
+
+# Link the ruleset to the VNet (Note: Avoid linking a ruleset back to the resolver's VNet if forwarding to its own inbound endpoint to prevent loops)
+New-AzDnsForwardingRulesetVirtualNetworkLink -DnsForwardingRulesetName $ruleset.Name `
+    -Name "link-vnet-hub" -ResourceGroupName az700-rg -VirtualNetworkId $vnet.Id
