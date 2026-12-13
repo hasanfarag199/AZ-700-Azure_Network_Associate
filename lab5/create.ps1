@@ -292,3 +292,15 @@ New-AzPrivateDnsZoneGroup  `
     -PrivateEndpointName $PrivateEndpointName `
     -Name "default" `
     -PrivateDnsZoneConfig $DnsConfig
+
+$endpoints = [System.Collections.Generic.List[string]]::new()
+$endpoints.Add("Microsoft.Storage")
+$vnet   = Get-AzVirtualNetwork -ResourceGroupName $rgName -Name $vnetName
+$subnet = Get-AzVirtualNetworkSubnetConfig -Name $subnetName -VirtualNetwork $vnet
+Set-AzVirtualNetworkSubnetConfig `
+    -Name $subnetName `
+    -VirtualNetwork $vnet `
+    -AddressPrefix $subnet.AddressPrefix `
+    -ServiceEndpoint $endpoints
+
+$vnet | Set-AzVirtualNetwork
