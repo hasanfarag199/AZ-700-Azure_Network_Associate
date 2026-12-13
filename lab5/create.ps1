@@ -238,3 +238,57 @@ $ruleset = New-AzDnsForwardingRuleset -Name "ruleset-onprem" -ResourceGroupName 
 # Link the ruleset to the VNet (Note: Avoid linking a ruleset back to the resolver's VNet if forwarding to its own inbound endpoint to prevent loops)
 New-AzDnsForwardingRulesetVirtualNetworkLink -DnsForwardingRulesetName $ruleset.Name `
     -Name "link-vnet-hub" -ResourceGroupName az700-rg -VirtualNetworkId $vnet.Id
+
+# add rule to destination for the outbound endpoint
+ $storageName = "st" + (Get-Random -Minimum 100000 -Maximum 999999)
+ $storageAccount = New-AzStorageAccount `
+>>   -ResourceGroupName az700-rg `
+>>   -Name $storageName `
+>>   -Location uksouth `  
+>>   -SkuName Standard_LRS `
+>>   -Kind StorageV2 `
+>>   -MinimumTlsVersion TLS1_2 `
+>>   -AllowBlobPublicAccess $false
+
+$PrivateLinkConnection = New-AzPrivateLinkServiceConnection `
+    -Name $ConnectionName `
+    -PrivateLinkServiceId $StorageAccount.Id `
+    -GroupId "blob"
+
+$Vnet = Get-AzVirtualNetwork -Name vnet2 -ResourceGroupName az700-rg
+
+Set-AzStorageAccount
+  -ResourceGroupName az700-rg -Name $storageName -PublicNetworkAccess Disabled
+
+$PrivateEndpoint = New-AzPrivateEndpoint `
+    -ResourceGroupName az700-rg `
+    -Name privateEndpoint01 `
+    -Location uksouth `
+    -Subnet $Vnet.Subnets[0] `
+    -PrivateLinkServiceConnection $privLinkConn
+
+#  Configure Private DNS Integration
+$DnsZoneName = "privatelink.blob.core.windows.net"
+
+# Create the Private DNS Zone (skip if it already exists in your RG)
+$DnsZone = New-AzPrivateDnsZone -ResourceGroupName $ResourceGroupName -Name $DnsZoneName
+$vnet = Get-AzVirtualNetwork -Name vnet2 -ResourceGroupName az700-rg
+# Link the DNS Zone to your Virtual Network
+New-AzPrivateDnsVirtualNetworkLink `
+    -ResourceGroupName $ResourceGroupName `
+    -ZoneName $DnsZoneName `
+    -Name "link-$VNetName" `
+    -VirtualNetworkId $VNet.Id
+
+2. Enable Automatic Record Registration on the Private Endpoint
+
+# Attaching a DNS Zone Group 
+# tells Azure to automatically inject and lifecycle-manage the Private Endpoint's
+#  private IP A-record inside your DNS zone
+# Create the DNS Zone Group to automatically manage the A-record for private endpoint connections to the storage account
+$DnsConfig = New-AzPrivateDnsZoneConfig -Name "blob-dns-config" -PrivateDnsZoneId $DnsZone.ResourceId
+New-AzPrivateDnsZoneGroup  `
+    -ResourceGroupName $ResourceGroupName `
+    -PrivateEndpointName $PrivateEndpointName `
+    -Name "default" `
+    -PrivateDnsZoneConfig $DnsConfig
